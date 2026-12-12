@@ -1,0 +1,981 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>狗狗城市大冒險</title>
+
+<style>
+* { box-sizing: border-box; }
+
+body {
+    margin: 0;
+    background: #202b35;
+    color: white;
+    font-family: Arial, sans-serif;
+    text-align: center;
+    overflow-x: hidden;
+    touch-action: none;
+}
+
+h2 {
+    margin: 8px 0;
+    font-size: 21px;
+}
+
+#info {
+    font-size: 15px;
+    margin-bottom: 6px;
+}
+
+#game {
+    display: block;
+    width: 100%;
+    max-width: 850px;
+    height: auto;
+    margin: auto;
+    background: #5b9b48;
+    border: 3px solid white;
+    border-radius: 8px;
+}
+
+.controls {
+    margin: 10px auto;
+    display: grid;
+    grid-template-columns: 65px 65px 65px;
+    grid-template-rows: 55px 55px;
+    gap: 5px;
+    justify-content: center;
+}
+
+.btn {
+    border: 0;
+    border-radius: 12px;
+    background: #f5a623;
+    color: white;
+    font-size: 25px;
+    font-weight: bold;
+    touch-action: none;
+    user-select: none;
+}
+
+.btn:active {
+    background: #d47c00;
+}
+
+#up { grid-column: 2; grid-row: 1; }
+#left { grid-column: 1; grid-row: 2; }
+#down { grid-column: 2; grid-row: 2; }
+#right { grid-column: 3; grid-row: 2; }
+
+#action {
+    background: #16a085;
+    border: none;
+    border-radius: 12px;
+    color: white;
+    padding: 13px 35px;
+    font-size: 18px;
+    font-weight: bold;
+    margin: 5px;
+}
+
+#status {
+    font-size: 13px;
+    color: #cde7ff;
+    margin: 6px;
+}
+</style>
+</head>
+
+<body>
+
+<h2>🐶 狗狗GTA7</h2>
+
+<div id="info">
+    🪙 金幣：<span id="coins">0</span>
+    ｜ 🚗 <span id="vehicleStatus">步行中</span>
+</div>
+
+<canvas id="game" width="800" height="520"></canvas>
+
+<div class="controls">
+    <button class="btn" id="up">⬆️</button>
+    <button class="btn" id="left">⬅️</button>
+    <button class="btn" id="down">⬇️</button>
+    <button class="btn" id="right">➡️</button>
+</div>
+
+<button id="action">🚗 上車</button>
+
+<div id="status">靠近汽車即可上車！</div>
+
+<script>
+(function () {
+
+"use strict";
+
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+const coinsText = document.getElementById("coins");
+const statusText = document.getElementById("status");
+const vehicleStatus = document.getElementById("vehicleStatus");
+const actionButton = document.getElementById("action");
+
+const WORLD = 2400;
+
+let coins = 0;
+let driving = false;
+let activeCar = null;
+
+const dog = {
+    x: 650,
+    y: 550,
+    speed: 3.5
+};
+
+const camera = {
+    x: 0,
+    y: 0
+};
+
+const keys = {
+    up: false,
+    down: false,
+    left: false,
+    right: false
+};
+
+// 道路
+const roads = [];
+
+for (let i = 0; i < WORLD; i += 600) {
+    roads.push({ x: i, y: 0, w: 100, h: WORLD });
+    roads.push({ x: 0, y: i, w: WORLD, h: 100 });
+}
+
+// 房子
+const buildings = [];
+
+for (let x = 130; x < WORLD - 200; x += 300) {
+    for (let y = 130; y < WORLD - 200; y += 300) {
+        buildings.push({
+            x: x,
+            y: y,
+            w: 170,
+            h: 170,
+            color: [
+                "#d98c62",
+                "#d5b36b",
+                "#8bafd0",
+                "#bd91bd",
+                "#c8c8c8"
+            ][Math.floor(Math.random() * 5)]
+        });
+    }
+}
+
+// 樹木
+const trees = [];
+
+for (let i = 0; i < 100; i++) {
+    trees.push({
+        x: Math.random() * WORLD,
+        y: Math.random() * WORLD
+    });
+}
+
+// 金幣
+const gold = [];
+
+for (let i = 0; i < 30; i++) {
+    gold.push({
+        x: 150 + Math.random() * (WORLD - 300),
+        y: 150 + Math.random() * (WORLD - 300),
+        taken: false
+    });
+}
+
+// 可以上車的停放汽車
+const cars = [
+    { x: 650, y: 620, angle: 0, color: "#e74c3c" },
+    { x: 350, y: 40, angle: 0, color: "#3498db" },
+    { x: 950, y: 40, angle: 0, color: "#f1c40f" },
+    { x: 40, y: 350, angle: Math.PI / 2, color: "#9b59b6" },
+    { x: 40, y: 950, angle: Math.PI / 2, color: "#ecf0f1" },
+    { x: 1250, y: 40, angle: 0, color: "#e67e22" }
+];
+
+// 自動行駛的 NPC 汽車
+const traffic = [];
+
+const trafficColors = [
+    "#3498db",
+    "#f1c40f",
+    "#e74c3c",
+    "#9b59b6",
+    "#ecf0f1",
+    "#e67e22",
+    "#1abc9c"
+];
+
+// 橫向道路汽車
+for (let i = 0; i < 7; i++) {
+    traffic.push({
+        x: 120 + i * 300,
+        y: 625,
+        angle: 0,
+        speed: 1.5 + Math.random() * 1.5,
+        color: trafficColors[i],
+        direction: 1,
+        type: "horizontal"
+    });
+
+    traffic.push({
+        x: 230 + i * 300,
+        y: 675,
+        angle: Math.PI,
+        speed: 1.5 + Math.random() * 1.5,
+        color: trafficColors[(i + 2) % trafficColors.length],
+        direction: -1,
+        type: "horizontal"
+    });
+}
+
+// 縱向道路汽車
+for (let i = 0; i < 7; i++) {
+    traffic.push({
+        x: 625,
+        y: 120 + i * 300,
+        angle: Math.PI / 2,
+        speed: 1.5 + Math.random() * 1.5,
+        color: trafficColors[(i + 3) % trafficColors.length],
+        direction: 1,
+        type: "vertical"
+    });
+
+    traffic.push({
+        x: 675,
+        y: 230 + i * 300,
+        angle: -Math.PI / 2,
+        speed: 1.5 + Math.random() * 1.5,
+        color: trafficColors[(i + 4) % trafficColors.length],
+        direction: -1,
+        type: "vertical"
+    });
+}
+
+// 繪製草地
+function drawGrass() {
+    ctx.fillStyle = "#5b9b48";
+    ctx.fillRect(0, 0, WORLD, WORLD);
+}
+
+// 繪製道路
+function drawRoads() {
+
+    ctx.fillStyle = "#55585c";
+
+    roads.forEach(r => {
+        ctx.fillRect(r.x, r.y, r.w, r.h);
+    });
+
+    ctx.strokeStyle = "#eeeeaa";
+    ctx.lineWidth = 3;
+    ctx.setLineDash([25, 20]);
+
+    roads.forEach(r => {
+        if (r.w > r.h) {
+            ctx.beginPath();
+            ctx.moveTo(r.x, r.y + 50);
+            ctx.lineTo(r.x + r.w, r.y + 50);
+            ctx.stroke();
+        } else {
+            ctx.beginPath();
+            ctx.moveTo(r.x + 50, r.y);
+            ctx.lineTo(r.x + 50, r.y + r.h);
+            ctx.stroke();
+        }
+    });
+
+    ctx.setLineDash([]);
+}
+
+// 繪製房子
+function drawBuildings() {
+
+    buildings.forEach(b => {
+
+        ctx.fillStyle = "#333";
+        ctx.fillRect(b.x + 8, b.y + 8, b.w, b.h);
+
+        ctx.fillStyle = b.color;
+        ctx.fillRect(b.x, b.y, b.w, b.h);
+
+        ctx.fillStyle = "#75452f";
+        ctx.fillRect(b.x, b.y, b.w, 25);
+
+        ctx.fillStyle = "#aee8ff";
+
+        for (let i = 0; i < 3; i++) {
+            for (let j = 0; j < 2; j++) {
+                ctx.fillRect(
+                    b.x + 20 + i * 48,
+                    b.y + 45 + j * 55,
+                    28,
+                    25
+                );
+            }
+        }
+
+        ctx.fillStyle = "#57351f";
+        ctx.fillRect(b.x + 70, b.y + 130, 35, 40);
+    });
+}
+
+// 繪製樹木
+function drawTrees() {
+
+    trees.forEach(t => {
+
+        ctx.fillStyle = "#654321";
+        ctx.fillRect(t.x - 5, t.y, 10, 20);
+
+        ctx.fillStyle = "#176b30";
+        ctx.beginPath();
+        ctx.arc(t.x, t.y, 20, 0, Math.PI * 2);
+        ctx.fill();
+    });
+}
+
+// 繪製金幣
+function drawGold() {
+
+    gold.forEach(g => {
+
+        if (g.taken) return;
+
+        ctx.fillStyle = "#ffd700";
+        ctx.beginPath();
+        ctx.arc(g.x, g.y, 11, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#fff3a0";
+        ctx.font = "13px Arial";
+        ctx.textAlign = "center";
+        ctx.fillText("$", g.x, g.y + 5);
+    });
+}
+
+// 繪製汽車
+function drawCar(car) {
+
+    ctx.save();
+
+    ctx.translate(car.x, car.y);
+    ctx.rotate(car.angle);
+
+    ctx.fillStyle = "#222";
+    ctx.fillRect(-25, -14, 55, 32);
+
+    ctx.fillStyle = car.color;
+    ctx.fillRect(-28, -16, 56, 32);
+
+    ctx.fillStyle = "#bdeaff";
+    ctx.fillRect(-12, -12, 23, 24);
+
+    ctx.fillStyle = "#fff7a0";
+    ctx.fillRect(23, -12, 5, 7);
+    ctx.fillRect(23, 5, 5, 7);
+
+    ctx.fillStyle = "#111";
+    ctx.fillRect(-19, -19, 12, 5);
+    ctx.fillRect(10, -19, 12, 5);
+    ctx.fillRect(-19, 14, 12, 5);
+    ctx.fillRect(10, 14, 12, 5);
+
+    ctx.restore();
+}
+
+// 繪製所有汽車
+function drawCars() {
+    cars.forEach(drawCar);
+    traffic.forEach(drawCar);
+}
+
+// 繪製狗狗
+function drawDog() {
+
+    if (driving) return;
+
+    ctx.font = "38px Arial";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("🐶", dog.x, dog.y);
+}
+
+// 取得玩家位置
+function getPlayer() {
+    if (indoors) {
+        return indoorDog;
+    }
+
+    return driving ? activeCar : dog;
+}
+
+// 房屋系統
+let indoors = false;
+let currentHouse = null;
+let outdoorPosition = null;
+
+let indoorDog = {
+    x: 400,
+    y: 350,
+    speed: 3.5
+};
+// 狗狗生活數值
+let dogStats = {
+    hunger: 70,
+    energy: 70,
+    mood: 70
+};
+// 尋找附近房屋
+function findNearbyHouse() {
+    const player = getPlayer();
+
+    for (const b of buildings) {
+        const doorX = b.x + b.w / 2;
+        const doorY = b.y + b.h;
+
+        const distance = Math.hypot(
+            player.x - doorX,
+            player.y - doorY
+        );
+
+        if (distance < 90) {
+            return b;
+        }
+    }
+
+    return null;
+}
+
+// 進入或離開房屋
+function toggleHouse() {
+    if (indoors) {
+        indoors = false;
+
+        if (outdoorPosition) {
+            dog.x = outdoorPosition.x;
+            dog.y = outdoorPosition.y;
+        }
+
+        currentHouse = null;
+        outdoorPosition = null;
+        return;
+    }
+
+    if (driving) return;
+
+    const house = findNearbyHouse();
+
+    if (!house) return;
+
+    outdoorPosition = {
+        x: dog.x,
+        y: dog.y
+    };
+
+    currentHouse = house;
+    indoorDog.x = 400;
+    indoorDog.y = 350;
+
+    indoors = true;
+}
+// 找附近汽車
+function findNearbyCar() {
+
+    if (driving) return null;
+
+    let nearest = null;
+    let nearestDistance = 65;
+
+    cars.forEach(car => {
+
+        const d = Math.hypot(
+            dog.x - car.x,
+            dog.y - car.y
+        );
+
+        if (d < nearestDistance) {
+            nearest = car;
+            nearestDistance = d;
+        }
+    });
+
+    return nearest;
+}
+
+// 上車和下車
+function toggleCar() {
+
+    if (driving) {
+
+        dog.x = activeCar.x + 45;
+        dog.y = activeCar.y;
+
+        activeCar = null;
+        driving = false;
+
+        statusText.textContent = "已下車！";
+        return;
+    }
+
+    const car = findNearbyCar();
+
+    if (car) {
+        activeCar = car;
+        driving = true;
+        statusText.textContent = "開車中！使用方向鍵駕駛。";
+    } else {
+        statusText.textContent = "附近沒有汽車，請靠近停放的汽車。";
+    }
+}
+
+actionButton.addEventListener("click", function() {
+
+    if (indoors) {
+
+        const items = [
+            {
+                name: "床鋪",
+                x: 150,
+                y: 395,
+                action: "狗狗睡了一覺，體力恢復了！😴",
+                effect: "energy",
+                value: 30
+            },
+            {
+                name: "食物碗",
+                x: 450,
+                y: 350,
+                action: "狗狗吃飽了！🍖",
+                effect: "hunger",
+                value: 30
+            },
+            {
+                name: "玩具",
+                x: 550,
+                y: 150,
+                action: "狗狗玩得很開心！🧸",
+                effect: "mood",
+                value: 30
+            }
+        ];
+
+        let nearbyItem = null;
+
+        for (const item of items) {
+            const d = Math.hypot(
+                indoorDog.x - item.x,
+                indoorDog.y - item.y
+            );
+
+            if (d < 110) {
+                nearbyItem = item;
+                break;
+            }
+        }
+
+        if (nearbyItem) {
+            dogStats[nearbyItem.effect] = Math.min(
+                100,
+                dogStats[nearbyItem.effect] + nearbyItem.value
+            );
+
+            statusText.textContent = nearbyItem.action;
+        } else {
+            toggleHouse();
+            statusText.textContent = "已離開房屋！";
+        }
+
+        return;
+    }
+
+    const house = findNearbyHouse();
+
+    if (house && !driving) {
+        toggleHouse();
+        statusText.textContent = "進入房屋！";
+        return;
+    }
+
+    toggleCar();
+});
+// 更新 NPC 汽車
+function updateTraffic() {
+
+    traffic.forEach(car => {
+
+        if (car.type === "horizontal") {
+            car.x += car.speed * car.direction;
+
+            if (car.x > WORLD + 50) {
+                car.x = -50;
+            }
+
+            if (car.x < -50) {
+                car.x = WORLD + 50;
+            }
+
+        } else {
+            car.y += car.speed * car.direction;
+
+            if (car.y > WORLD + 50) {
+                car.y = -50;
+            }
+
+            if (car.y < -50) {
+                car.y = WORLD + 50;
+            }
+        }
+    });
+}
+
+// 更新遊戲
+function update() {
+
+    // 室內模式
+    if (indoors) {
+
+        const player = indoorDog;
+
+        let dx = 0;
+        let dy = 0;
+
+        if (keys.up) dy -= 1;
+        if (keys.down) dy += 1;
+        if (keys.left) dx -= 1;
+        if (keys.right) dx += 1;
+
+        if (dx !== 0 || dy !== 0) {
+            const length = Math.hypot(dx, dy);
+            dx /= length;
+            dy /= length;
+
+            player.x += dx * indoorDog.speed;
+            player.y += dy * indoorDog.speed;
+        }
+
+        player.x = Math.max(35, Math.min(canvas.width - 35, player.x));
+        player.y = Math.max(35, Math.min(canvas.height - 35, player.y));
+
+        camera.x = 0;
+        camera.y = 0;
+
+        vehicleStatus.textContent = "室內";
+      const nearFurniture =
+    Math.hypot(indoorDog.x - 150, indoorDog.y - 395) < 110 ||
+    Math.hypot(indoorDog.x - 450, indoorDog.y - 350) < 110 ||
+    Math.hypot(indoorDog.x - 550, indoorDog.y - 150) < 110;
+
+actionButton.textContent = nearFurniture
+    ? "🐶 家具互動"
+    : "🚪 離開房間";
+        return;
+    }
+
+    // 戶外模式
+    updateTraffic();
+
+    const player = getPlayer();
+
+    let dx = 0;
+    let dy = 0;
+
+    if (keys.up) dy -= 1;
+    if (keys.down) dy += 1;
+    if (keys.left) dx -= 1;
+    if (keys.right) dx += 1;
+
+    if (dx !== 0 || dy !== 0) {
+        const length = Math.hypot(dx, dy);
+        dx /= length;
+        dy /= length;
+
+        const speed = driving ? 6 : dog.speed;
+
+        player.x += dx * speed;
+        player.y += dy * speed;
+
+        if (driving) {
+            activeCar.angle = Math.atan2(dy, dx);
+        }
+    }
+
+    player.x = Math.max(25, Math.min(WORLD - 25, player.x));
+    player.y = Math.max(25, Math.min(WORLD - 25, player.y));
+
+    // 收集金幣
+    gold.forEach(g => {
+        if (g.taken) return;
+
+        const d = Math.hypot(
+            player.x - g.x,
+            player.y - g.y
+        );
+
+        if (d < 35) {
+            g.taken = true;
+            coins++;
+            coinsText.textContent = coins;
+        }
+    });
+
+    // 鏡頭跟隨玩家
+    camera.x = player.x - canvas.width / 2;
+    camera.y = player.y - canvas.height / 2;
+
+    camera.x = Math.max(
+        0,
+        Math.min(WORLD - canvas.width, camera.x)
+    );
+
+    camera.y = Math.max(
+        0,
+        Math.min(WORLD - canvas.height, camera.y)
+    );
+
+    vehicleStatus.textContent = driving ? "開車中" : "步行中";
+
+    const nearbyHouse = !driving && findNearbyHouse();
+
+    if (nearbyHouse) {
+        actionButton.textContent = "🚪 進入房屋";
+        statusText.textContent = "發現房屋！按下按鈕進入。";
+    } else {
+        actionButton.textContent = driving ? "🚶 下車" : "🚗 上車";
+
+        if (!driving && findNearbyCar()) {
+            statusText.textContent = "發現汽車！按上車即可駕駛。";
+        }
+    }
+}
+
+// 繪製遊戲
+function draw() {
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // 室內場景
+    if (indoors) {
+
+        // 木質地板
+        ctx.fillStyle = "#c9955c";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // 地板木紋
+        ctx.strokeStyle = "#a87542";
+        ctx.lineWidth = 2;
+
+        for (let y = 0; y < canvas.height; y += 55) {
+            ctx.beginPath();
+            ctx.moveTo(0, y);
+            ctx.lineTo(canvas.width, y);
+            ctx.stroke();
+        }
+
+        // 四面牆壁
+        ctx.fillStyle = "#f3dfbd";
+        ctx.fillRect(0, 0, canvas.width, 35);
+        ctx.fillRect(0, canvas.height - 35, canvas.width, 35);
+        ctx.fillRect(0, 0, 35, canvas.height);
+        ctx.fillRect(canvas.width - 35, 0, 35, canvas.height);
+
+        // 🛏️ 床鋪
+ctx.fillStyle = "#795548";
+ctx.fillRect(80, 350, 150, 90);
+
+ctx.fillStyle = "#eeeeee";
+ctx.fillRect(90, 360, 130, 70);
+
+ctx.fillStyle = "#8e44ad";
+ctx.fillRect(90, 360, 45, 70);
+
+// 🍖 食物碗
+ctx.fillStyle = "#3498db";
+ctx.beginPath();
+ctx.ellipse(450, 350, 35, 20, 0, 0, Math.PI * 2);
+ctx.fill();
+
+ctx.fillStyle = "#d35400";
+ctx.beginPath();
+ctx.ellipse(450, 345, 25, 12, 0, 0, Math.PI * 2);
+ctx.fill();
+
+// 🧸 玩具球
+ctx.fillStyle = "#e74c3c";
+ctx.beginPath();
+ctx.arc(550, 150, 22, 0, Math.PI * 2);
+ctx.fill();
+
+ctx.fillStyle = "#f1c40f";
+ctx.beginPath();
+ctx.arc(550, 150, 9, 0, Math.PI * 2);
+ctx.fill();
+        ctx.fillStyle = "#789bb8";
+        ctx.fillRect(105, 110, 150, 60);
+
+        // 桌子
+        ctx.fillStyle = "#754522";
+        ctx.fillRect(330, 210, 150, 90);
+
+        ctx.fillStyle = "#a86b3b";
+        ctx.fillRect(340, 220, 130, 70);
+
+        // 窗戶
+        ctx.fillStyle = "#83c9e8";
+        ctx.fillRect(canvas.width - 150, 80, 85, 90);
+
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 5;
+        ctx.strokeRect(canvas.width - 150, 80, 85, 90);
+
+        // 房門
+        ctx.fillStyle = "#704326";
+        ctx.fillRect(canvas.width / 2 - 35, canvas.height - 65, 70, 30);
+
+        // 室內狗狗
+        ctx.save();
+        ctx.translate(indoorDog.x, indoorDog.y);
+
+        ctx.fillStyle = "#d99b55";
+        ctx.beginPath();
+        ctx.arc(0, 0, 23, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#000000";
+        ctx.beginPath();
+        ctx.arc(9, -6, 5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#222222";
+        ctx.beginPath();
+        ctx.arc(11, -6, 2, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+// 狗狗生活數值
+ctx.textAlign = "left";
+ctx.font = "bold 16px Arial";
+
+ctx.fillStyle = "#ffffff";
+ctx.fillText("🍖 飽食度：" + dogStats.hunger, 50, 100);
+
+ctx.fillText("⚡ 體力：" + dogStats.energy, 50, 130);
+
+ctx.fillText("❤️ 心情：" + dogStats.mood, 50, 160);
+        // 房屋標題
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 22px Arial";
+        ctx.textAlign = "center";
+        ctx.fillText("🏠 狗狗的小房間", canvas.width / 2, 65);
+
+        ctx.restore();
+        return;
+    }
+
+    // 戶外城市
+    ctx.save();
+
+    ctx.translate(-camera.x, -camera.y);
+
+    drawGrass();
+    drawRoads();
+    drawBuildings();
+    drawTrees();
+    drawGold();
+    drawCars();
+    drawDog();
+
+    ctx.restore();
+}
+
+// 遊戲主迴圈
+function gameLoop() {
+
+    update();
+    draw();
+
+    requestAnimationFrame(gameLoop);
+}
+
+// 手機方向按鈕
+function bindButton(id, direction) {
+
+    const button = document.getElementById(id);
+
+    button.addEventListener("pointerdown", function(e) {
+        e.preventDefault();
+        keys[direction] = true;
+        button.setPointerCapture(e.pointerId);
+    });
+
+    button.addEventListener("pointerup", function(e) {
+        e.preventDefault();
+        keys[direction] = false;
+    });
+
+    button.addEventListener("pointercancel", function() {
+        keys[direction] = false;
+    });
+
+    button.addEventListener("lostpointercapture", function() {
+        keys[direction] = false;
+    });
+}
+
+bindButton("up", "up");
+bindButton("down", "down");
+bindButton("left", "left");
+bindButton("right", "right");
+
+// 鍵盤控制
+window.addEventListener("keydown", function(e) {
+
+    const k = e.key.toLowerCase();
+
+    if (k === "arrowup" || k === "w") keys.up = true;
+    if (k === "arrowdown" || k === "s") keys.down = true;
+    if (k === "arrowleft" || k === "a") keys.left = true;
+    if (k === "arrowright" || k === "d") keys.right = true;
+
+    if (k === "e") toggleCar();
+});
+
+window.addEventListener("keyup", function(e) {
+
+    const k = e.key.toLowerCase();
+
+    if (k === "arrowup" || k === "w") keys.up = false;
+    if (k === "arrowdown" || k === "s") keys.down = false;
+    if (k === "arrowleft" || k === "a") keys.left = false;
+    if (k === "arrowright" || k === "d") keys.right = false;
+});
+
+window.addEventListener("blur", function() {
+    keys.up = false;
+    keys.down = false;
+    keys.left = false;
+    keys.right = false;
+});
+
+statusText.textContent = "城市交通已啟動！靠近停放的汽車可以上車。";
+
+gameLoop();
+
+})();
+</script>
+
+</body>
+</html>
